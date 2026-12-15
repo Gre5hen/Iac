@@ -54,7 +54,7 @@ variable "master_cores" {
 variable "master_memory" {
   description = "Control plane RAM in GB"
   type        = number
-  default     = 4
+  default     = 6
 }
 
 variable "worker_cores" {
@@ -66,7 +66,7 @@ variable "worker_cores" {
 variable "worker_memory" {
   description = "Worker RAM in GB"
   type        = number
-  default     = 2
+  default     = 4
 }
 
 variable "disk_size" {
@@ -84,7 +84,7 @@ variable "platform_id" {
 variable "core_fraction" {
   description = "Guaranteed CPU performance percentage"
   type        = number
-  default     = 20
+  default     = 50
 }
 
 variable "worker_zone" {

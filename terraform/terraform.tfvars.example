@@ -14,12 +14,12 @@ worker_zone        = "ru-central1-a"
 worker_subnet_cidr = "192.168.20.0/24"
 
 master_cores  = 2
-master_memory = 4
+master_memory = 6
 
 worker_cores  = 2
-worker_memory = 2
+worker_memory = 4
 
 disk_size = 20
 
 platform_id   = "standard-v3"
-core_fraction = 20
+core_fraction = 50
