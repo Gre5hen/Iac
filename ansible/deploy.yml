@@ -1,0 +1,81 @@
+---
+- name: Build application image
+  hosts: workers
+  become: true
+  vars_files:
+    - vars.yml
+
+  tasks:
+    - name: Create application directory
+      ansible.builtin.file:
+        path: /opt/flask-app
+        state: directory
+        mode: "0755"
+
+    - name: Copy application files
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../app/"
+        dest: /opt/flask-app/
+
+    - name: Build Docker image
+      ansible.builtin.command: >
+        docker build -t {{ app_image }} /opt/flask-app
+
+    - name: Verify Docker image
+      ansible.builtin.command: docker images
+      register: images
+      changed_when: false
+
+    - name: Display Docker images
+      ansible.builtin.debug:
+        var: images.stdout_lines
+
+
+- name: Deploy application to Kubernetes
+  hosts: control_plane
+  become: true
+
+  tasks:
+    - name: Create manifests directory
+      ansible.builtin.file:
+        path: /opt/kuber
+        state: directory
+        mode: "0755"
+
+    - name: Copy Kubernetes manifests
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../kuber/"
+        dest: /opt/kuber/
+
+    - name: Apply Kubernetes manifests
+      ansible.builtin.command: >
+        kubectl --kubeconfig=/etc/kubernetes/admin.conf
+        apply -f /opt/kuber/
+
+    - name: Wait for application deployment
+      ansible.builtin.command: >
+        kubectl --kubeconfig=/etc/kubernetes/admin.conf
+        rollout status deployment/flask-app --timeout=180s
+      changed_when: false
+
+    - name: Get application pods
+      ansible.builtin.command: >
+        kubectl --kubeconfig=/etc/kubernetes/admin.conf
+        get pods -o wide
+      register: pods
+      changed_when: false
+
+    - name: Display application pods
+      ansible.builtin.debug:
+        var: pods.stdout_lines
+
+    - name: Get Kubernetes services
+      ansible.builtin.command: >
+        kubectl --kubeconfig=/etc/kubernetes/admin.conf
+        get services
+      register: services
+      changed_when: false
+
+    - name: Display Kubernetes services
+      ansible.builtin.debug:
+        var: services.stdout_lines

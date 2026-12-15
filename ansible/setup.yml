@@ -1,0 +1,146 @@
+---
+- name: Prepare Kubernetes servers
+  hosts: kubernetes
+  become: true
+  vars_files:
+    - vars.yml
+
+  tasks:
+    - name: Update system packages
+      ansible.builtin.apt:
+        update_cache: true
+        upgrade: dist
+
+    - name: Install required packages
+      ansible.builtin.apt:
+        name:
+          - docker.io
+          - curl
+          - wget
+          - gpg
+          - ca-certificates
+          - conntrack
+          - socat
+        state: present
+
+    - name: Enable and start Docker
+      ansible.builtin.systemd:
+        name: docker
+        enabled: true
+        state: started
+
+    - name: Create users
+      ansible.builtin.user:
+        name: "{{ item }}"
+        shell: /bin/bash
+        create_home: true
+        groups: docker
+        append: true
+        state: present
+      loop: "{{ users }}"
+
+    - name: Create SSH directories
+      ansible.builtin.file:
+        path: "/home/{{ item }}/.ssh"
+        state: directory
+        owner: "{{ item }}"
+        group: "{{ item }}"
+        mode: "0700"
+      loop: "{{ users }}"
+
+    - name: Configure SSH access for users
+      ansible.builtin.copy:
+        src: "{{ lookup('env', 'HOME') }}/.ssh/id_ed25519.pub"
+        dest: "/home/{{ item }}/.ssh/authorized_keys"
+        owner: "{{ item }}"
+        group: "{{ item }}"
+        mode: "0600"
+      loop: "{{ users }}"
+
+    - name: Disable swap
+      ansible.builtin.command: swapoff -a
+      changed_when: false
+
+    - name: Disable swap permanently
+      ansible.builtin.replace:
+        path: /etc/fstab
+        regexp: '^([^#\n].*\s+swap\s+.*)$'
+        replace: '# \1'
+
+    - name: Configure kernel modules
+      ansible.builtin.copy:
+        dest: /etc/modules-load.d/kubernetes.conf
+        content: |
+          overlay
+          br_netfilter
+        mode: "0644"
+
+    - name: Load kernel modules
+      ansible.builtin.command: "modprobe {{ item }}"
+      loop:
+        - overlay
+        - br_netfilter
+      changed_when: false
+
+    - name: Configure network parameters
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/99-kubernetes.conf
+        content: |
+          net.bridge.bridge-nf-call-iptables = 1
+          net.bridge.bridge-nf-call-ip6tables = 1
+          net.ipv4.ip_forward = 1
+        mode: "0644"
+
+    - name: Apply network parameters
+      ansible.builtin.command: sysctl --system
+      changed_when: false
+
+    - name: Download cri-dockerd
+      ansible.builtin.get_url:
+        url: "https://github.com/Mirantis/cri-dockerd/releases/download/v{{ cri_dockerd_version }}/cri-dockerd-{{ cri_dockerd_version }}.amd64.tgz"
+        dest: /tmp/cri-dockerd.tgz
+        mode: "0644"
+
+    - name: Extract cri-dockerd
+      ansible.builtin.unarchive:
+        src: /tmp/cri-dockerd.tgz
+        dest: /tmp
+        remote_src: true
+
+    - name: Install cri-dockerd binary
+      ansible.builtin.copy:
+        src: /tmp/cri-dockerd/cri-dockerd
+        dest: /usr/local/bin/cri-dockerd
+        remote_src: true
+        mode: "0755"
+
+    - name: Download cri-dockerd systemd service
+      ansible.builtin.get_url:
+        url: "https://raw.githubusercontent.com/Mirantis/cri-dockerd/v{{ cri_dockerd_version }}/packaging/systemd/cri-docker.service"
+        dest: /etc/systemd/system/cri-docker.service
+        mode: "0644"
+
+    - name: Download cri-dockerd systemd socket
+      ansible.builtin.get_url:
+        url: "https://raw.githubusercontent.com/Mirantis/cri-dockerd/v{{ cri_dockerd_version }}/packaging/systemd/cri-docker.socket"
+        dest: /etc/systemd/system/cri-docker.socket
+        mode: "0644"
+
+    - name: Configure cri-dockerd executable path
+      ansible.builtin.replace:
+        path: /etc/systemd/system/cri-docker.service
+        regexp: '/usr/bin/cri-dockerd'
+        replace: '/usr/local/bin/cri-dockerd'
+
+    - name: Enable cri-dockerd socket
+      ansible.builtin.systemd:
+        name: cri-docker.socket
+        daemon_reload: true
+        enabled: true
+        state: started
+
+    - name: Enable cri-dockerd service
+      ansible.builtin.systemd:
+        name: cri-docker.service
+        enabled: true
+        state: started

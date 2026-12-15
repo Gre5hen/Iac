@@ -1,0 +1,156 @@
+---
+- name: Install Kubernetes packages
+  hosts: kubernetes
+  become: true
+  vars_files:
+    - vars.yml
+
+  tasks:
+    - name: Create APT keyring directory
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
+
+    - name: Download Kubernetes repository key
+      ansible.builtin.get_url:
+        url: "https://pkgs.k8s.io/core:/stable:/{{ kubernetes_version }}/deb/Release.key"
+        dest: /etc/apt/keyrings/kubernetes.asc
+        mode: "0644"
+
+    - name: Add Kubernetes repository
+      ansible.builtin.apt_repository:
+        repo: "deb [signed-by=/etc/apt/keyrings/kubernetes.asc] https://pkgs.k8s.io/core:/stable:/{{ kubernetes_version }}/deb/ /"
+        filename: kubernetes
+        state: present
+
+    - name: Install Kubernetes
+      ansible.builtin.apt:
+        name:
+          - kubelet
+          - kubeadm
+          - kubectl
+        update_cache: true
+        state: present
+
+    - name: Hold Kubernetes package versions
+      ansible.builtin.dpkg_selections:
+        name: "{{ item }}"
+        selection: hold
+      loop:
+        - kubelet
+        - kubeadm
+        - kubectl
+
+    - name: Enable kubelet
+      ansible.builtin.systemd:
+        name: kubelet
+        enabled: true
+
+
+- name: Initialize control plane
+  hosts: control_plane
+  become: true
+  vars_files:
+    - vars.yml
+
+  tasks:
+    - name: Initialize Kubernetes cluster
+      ansible.builtin.command: >
+        kubeadm init
+        --apiserver-advertise-address={{ private_ip | default(ansible_default_ipv4.address) }}
+        --pod-network-cidr={{ pod_network_cidr }}
+        --cri-socket={{ cri_socket }}
+      args:
+        creates: /etc/kubernetes/admin.conf
+
+    - name: Install Flannel network plugin
+      ansible.builtin.command: >
+        kubectl --kubeconfig=/etc/kubernetes/admin.conf
+        apply -f
+        https://github.com/flannel-io/flannel/releases/download/{{ flannel_version }}/kube-flannel.yml
+      register: flannel_result
+      changed_when: "'created' in flannel_result.stdout or 'configured' in flannel_result.stdout"
+
+    - name: Generate worker join command
+      ansible.builtin.command: kubeadm token create --print-join-command
+      register: join_command
+      changed_when: false
+      no_log: true
+
+    - name: Save worker join command
+      ansible.builtin.set_fact:
+        worker_join_command: "{{ join_command.stdout }}"
+      no_log: true
+
+    - name: Read Kubernetes configuration
+      ansible.builtin.slurp:
+        src: /etc/kubernetes/admin.conf
+      register: kubeconfig_data
+      no_log: true
+
+
+- name: Join worker nodes
+  hosts: workers
+  become: true
+  vars_files:
+    - vars.yml
+
+  tasks:
+    - name: Join Kubernetes cluster
+      ansible.builtin.command: >
+        {{ hostvars[groups['control_plane'][0]].worker_join_command }}
+        --cri-socket={{ cri_socket }}
+      args:
+        creates: /etc/kubernetes/kubelet.conf
+      no_log: true
+
+
+- name: Configure Kubernetes access
+  hosts: kubernetes
+  become: true
+  vars_files:
+    - vars.yml
+
+  tasks:
+    - name: Create Kubernetes configuration directories
+      ansible.builtin.file:
+        path: "/home/{{ item }}/.kube"
+        state: directory
+        owner: "{{ item }}"
+        group: "{{ item }}"
+        mode: "0700"
+      loop: "{{ users }}"
+
+    - name: Copy Kubernetes configuration to users
+      ansible.builtin.copy:
+        content: "{{ hostvars[groups['control_plane'][0]].kubeconfig_data.content | b64decode }}"
+        dest: "/home/{{ item }}/.kube/config"
+        owner: "{{ item }}"
+        group: "{{ item }}"
+        mode: "0600"
+      loop: "{{ users }}"
+      no_log: true
+
+
+- name: Verify Kubernetes cluster
+  hosts: control_plane
+  become: true
+
+  tasks:
+    - name: Wait for nodes to become ready
+      ansible.builtin.command: >
+        kubectl --kubeconfig=/etc/kubernetes/admin.conf
+        wait --for=condition=Ready nodes --all --timeout=300s
+      changed_when: false
+
+    - name: Get cluster nodes
+      ansible.builtin.command: >
+        kubectl --kubeconfig=/etc/kubernetes/admin.conf
+        get nodes -o wide
+      register: nodes
+      changed_when: false
+
+    - name: Display cluster nodes
+      ansible.builtin.debug:
+        var: nodes.stdout_lines

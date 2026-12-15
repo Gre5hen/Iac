@@ -1,0 +1,25 @@
+project_name = "iac-project"
+
+zone         = "ru-central1-d"
+image_family = "ubuntu-2404-lts"
+
+ssh_user             = "ubuntu"
+ssh_public_key_path  = "~/.ssh/id_ed25519.pub"
+ssh_private_key_path = "~/.ssh/id_ed25519"
+
+allowed_cidr = "YOUR_PUBLIC_IP/32"
+subnet_cidr  = "192.168.10.0/24"
+
+worker_zone        = "ru-central1-a"
+worker_subnet_cidr = "192.168.20.0/24"
+
+master_cores  = 2
+master_memory = 4
+
+worker_cores  = 2
+worker_memory = 2
+
+disk_size = 20
+
+platform_id   = "standard-v3"
+core_fraction = 20

@@ -1,0 +1,14 @@
+users:
+  - admin
+  - developer
+
+kubernetes_version: "v1.34"
+cri_dockerd_version: "0.3.20"
+
+cri_socket: "unix:///var/run/cri-dockerd.sock"
+
+pod_network_cidr: "10.244.0.0/16"
+
+flannel_version: "v0.27.4"
+
+app_image: "flask-app:1.0"
